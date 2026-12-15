@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0-alpha](https://github.com/open-meteo/om-file-format-core-rs/compare/0.1.0-alpha...0.2.0-alpha) (2026-12-15)
+
+
+### Features
+
+* make C ABI exports optional ([#5](https://github.com/open-meteo/om-file-format-core-rs/issues/5)) ([dbcdd23](https://github.com/open-meteo/om-file-format-core-rs/commit/dbcdd23f477f21628c198968be4afe758023fbc6))
+* reuse owned variable metadata buffers ([#6](https://github.com/open-meteo/om-file-format-core-rs/issues/6)) ([fdf8670](https://github.com/open-meteo/om-file-format-core-rs/commit/fdf8670c60c31132ab838a804d635c892deec9ae))
+
+
+### Performance Improvements
+
+* enable WASM kernels by SIMD128 capability ([3c5e399](https://github.com/open-meteo/om-file-format-core-rs/commit/3c5e3997e8e75e25e9057aa1b7e3f6244beeca66))
+
 ## 0.1.0-alpha (2026-12-14)
 
 

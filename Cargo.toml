@@ -1,6 +1,6 @@
 [package]
 name = "om-file-format-core"
-version = "0.1.0-alpha"
+version = "0.2.0-alpha"
 edition = "2021"
 description = "Standalone OM file metadata, array compression and bounded VP4 and FPX codecs"
 exclude = ["/AGENTS.md", "/ROADMAP.md", "/ci", "/.github", "/release-please-config.json", "/.release-please-manifest.json"]
