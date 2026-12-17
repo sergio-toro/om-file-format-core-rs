@@ -34,6 +34,7 @@ pub use common::{
     OmDataType_t, OmError_t, LUT_CHUNK_COUNT,
 };
 pub use decoder::{
+    om_decoder_chunk_size, om_decoder_copy_chunk, om_decoder_decode_chunk,
     om_decoder_decode_chunks, om_decoder_init, om_decoder_init_data_read,
     om_decoder_init_index_read, om_decoder_next_data_read, om_decoder_next_index_read,
     om_decoder_read_buffer_size, OmDecoder_dataRead_t, OmDecoder_indexRead_t, OmDecoder_t,

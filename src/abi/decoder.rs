@@ -563,4 +563,166 @@ pub unsafe extern "C" fn om_decoder_decode_chunks(
     true
 }
 
+/// Bytes of one decompressed chunk in its stored word type, as written by
+/// [om_decoder_decode_chunk]. Edge chunks are smaller. Returns 0 on invalid input.
+///
+/// # Safety
+/// Use a successfully initialized decoder whose metadata is still live.
+#[cfg_attr(feature = "c-abi", no_mangle)]
+pub unsafe extern "C" fn om_decoder_chunk_size(decoder: *const OmDecoder_t, chunk: u64) -> u64 {
+    // SAFETY: a non-null decoder is initialized and live.
+    let Some(dec) = (unsafe { decoder.as_ref() }) else {
+        return 0;
+    };
+    if chunk >= dec.number_of_chunks {
+        return 0;
+    }
+    let Ok((data_type, compression)) =
+        crate::codec_adapter::array_tags(dec.data_type, dec.compression)
+    else {
+        return 0;
+    };
+    let Ok(encoding) = crate::codec_adapter::Encoding::new(data_type, compression) else {
+        return 0;
+    };
+    // SAFETY: the decoder retains the live selection and metadata.
+    let axes = unsafe { dec.axes() };
+    let region = array::Region::read(&axes, chunk, false);
+    (region.elements() * usize::from(encoding.width())) as u64
+}
+
+/// Decompress one complete chunk into `out` in its stored word type, without
+/// scaling and without copying it into an output cube. `data` starts at the
+/// chunk and may continue with later chunks of a merged batch: `consumed`
+/// receives the bytes of this chunk. A null `data` with `data_size` 0 fills a
+/// NaN chunk of a V3 floating-point variable. Copy the words with
+/// [om_decoder_copy_chunk]. Together both calls give the same output as
+/// [om_decoder_decode_chunks], so callers can keep decompressed chunks.
+///
+/// # Safety
+/// `out` must be 8-byte aligned, writable and hold `out_size` bytes, at least
+/// [om_decoder_chunk_size]. The input must cover `data_size` bytes.
+#[cfg_attr(feature = "c-abi", no_mangle)]
+pub unsafe extern "C" fn om_decoder_decode_chunk(
+    decoder: *const OmDecoder_t,
+    chunk: u64,
+    data: *const c_void,
+    data_size: u64,
+    out: *mut c_void,
+    out_size: u64,
+    consumed: *mut u64,
+    error: *mut OmError_t,
+) -> bool {
+    if decoder.is_null() {
+        return false;
+    }
+    // SAFETY: initialized decoder and optional, initialized error slot.
+    let (dec, error) = unsafe { (&*decoder, error.as_mut()) };
+    let fail = |code| {
+        if let Some(slot) = error {
+            *slot = code;
+        }
+        false
+    };
+    let (data_type, compression) =
+        match crate::codec_adapter::array_tags(dec.data_type, dec.compression) {
+            Ok(tags) => tags,
+            Err(e) => return fail(e),
+        };
+    let nan = data_size == 0 && dec.lut_chunk_length != 0 && data_type.is_float_array();
+    if (data.is_null() && !nan)
+        || out.is_null()
+        || !out.cast::<u64>().is_aligned()
+        || chunk >= dec.number_of_chunks
+        || crate::codec_adapter::span(data_size, 1).is_err()
+        || crate::codec_adapter::span(out_size, 1).is_err()
+    {
+        return fail(OmError_t::ERROR_INVALID_PARAMETER);
+    }
+    let encoding = match crate::codec_adapter::Encoding::new(data_type, compression) {
+        Ok(value) => value,
+        Err(value) => return fail(value),
+    };
+    let input = if nan {
+        &[][..]
+    } else {
+        // SAFETY: nonempty streams have a non-null, addressable input span.
+        unsafe { slice::from_raw_parts(data.cast::<u8>(), data_size as usize) }
+    };
+    // SAFETY: the caller provides an exclusive, aligned output of out_size bytes.
+    let scratch = unsafe { slice::from_raw_parts_mut(out.cast::<u8>(), out_size as usize) };
+    // SAFETY: the decoder retains the live selection and metadata.
+    let axes = unsafe { dec.axes() };
+    let region = array::Region::read(&axes, chunk, false);
+    match region.decompress(chunk, encoding, input, scratch) {
+        Ok(n) => {
+            if !consumed.is_null() {
+                // SAFETY: a non-null consumed pointer is writable.
+                unsafe { *consumed = n as u64 };
+            }
+            true
+        }
+        Err(e) => fail(e),
+    }
+}
+
+/// Copy a chunk decompressed by [om_decoder_decode_chunk] into the output
+/// cube of this decoder, converting and scaling it like
+/// [om_decoder_decode_chunks]. Chunks outside the selection copy nothing.
+///
+/// # Safety
+/// `src` must hold [om_decoder_chunk_size] bytes for this chunk, aligned for its
+/// word type. `into` must be the typed output cube of the decoder, disjoint from `src`.
+#[cfg_attr(feature = "c-abi", no_mangle)]
+pub unsafe extern "C" fn om_decoder_copy_chunk(
+    decoder: *const OmDecoder_t,
+    chunk: u64,
+    src: *const c_void,
+    src_size: u64,
+    into: *mut c_void,
+    error: *mut OmError_t,
+) -> bool {
+    if decoder.is_null() {
+        return false;
+    }
+    // SAFETY: initialized decoder and optional, initialized error slot.
+    let (dec, error) = unsafe { (&*decoder, error.as_mut()) };
+    let fail = |code| {
+        if let Some(slot) = error {
+            *slot = code;
+        }
+        false
+    };
+    let (data_type, compression) =
+        match crate::codec_adapter::array_tags(dec.data_type, dec.compression) {
+            Ok(tags) => tags,
+            Err(e) => return fail(e),
+        };
+    let encoding = match crate::codec_adapter::Encoding::new(data_type, compression) {
+        Ok(value) => value,
+        Err(value) => return fail(value),
+    };
+    if src.is_null() || into.is_null() || chunk >= dec.number_of_chunks {
+        return fail(OmError_t::ERROR_INVALID_PARAMETER);
+    }
+    // SAFETY: the decoder retains the live selection and metadata.
+    let axes = unsafe { dec.axes() };
+    let empty = axes.counts.contains(&0);
+    let region = array::Region::read(&axes, chunk, empty);
+    if (src_size as u128) < (region.elements() as u128) * u128::from(encoding.width()) {
+        return fail(OmError_t::ERROR_INVALID_PARAMETER);
+    }
+    // SAFETY: src covers the chunk; into is the decoder's typed cube.
+    unsafe {
+        encoding.decode_runs(
+            &region,
+            dec.scale_factor,
+            dec.add_offset,
+            src.cast::<u8>(),
+            into.cast::<u8>(),
+        )
+    };
+    true
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────────────

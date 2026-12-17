@@ -299,6 +299,14 @@ uint64_t om_decoder_read_buffer_size(const OmDecoder_t* decoder);
  * with NULL data to reconstruct NaNs. Empty and nonempty batches are separate. */
 bool om_decoder_decode_chunks(const OmDecoder_t *decoder, OmRange_t chunkIndex, const void *data, uint64_t dataCount, void *into, void *chunkBuffer, OmError_t* error);
 
+/* Split decoding for callers that keep decompressed chunks.
+ * om_decoder_decode_chunk decompresses one whole chunk into `out` in its stored word type (8-byte aligned,
+ * om_decoder_chunk_size bytes) and reports the consumed input bytes. om_decoder_copy_chunk converts and copies
+ * those words into the output cube. Both together equal om_decoder_decode_chunks for that chunk. */
+uint64_t om_decoder_chunk_size(const OmDecoder_t* decoder, uint64_t chunk);
+bool om_decoder_decode_chunk(const OmDecoder_t *decoder, uint64_t chunk, const void *data, uint64_t dataCount, void *out, uint64_t outCount, uint64_t *consumed, OmError_t* error);
+bool om_decoder_copy_chunk(const OmDecoder_t *decoder, uint64_t chunk, const void *src, uint64_t srcCount, void *into, OmError_t* error);
+
 /* Additional exported core helpers. */
 size_t om_decoder_size(void);
 void om_common_copy_float_to_int16_log10(uint64_t length, float scale_factor, const void* src, void* dst);

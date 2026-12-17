@@ -364,6 +364,42 @@ impl<'a, A: Axes + ?Sized> Region<'a, A> {
     }
 }
 
+impl<A: Axes + ?Sized> Region<'_, A> {
+    /// Elements along the innermost axis of this chunk, clipped at the file edge.
+    /// Unlike `width`, this does not depend on the selection.
+    fn chunk_width(&self, index: u64) -> usize {
+        let axis = self.axes.axis(self.axes.rank() - 1);
+        let mut remaining = index;
+        let start = axis.chunk_start(&mut remaining);
+        axis.chunk.min(axis.dimension - start) as usize
+    }
+
+    /// Decompress and fully reconstruct one chunk into `scratch`, without
+    /// converting or copying it. Returns the consumed input bytes.
+    /// The words can later be copied with [crate::codec_adapter::Encoding::decode_runs].
+    #[inline]
+    pub fn decompress(
+        &self,
+        index: u64,
+        encoding: crate::codec_adapter::Encoding,
+        data: &[u8],
+        scratch: &mut [u8],
+    ) -> Result<usize, Error> {
+        let word = usize::from(encoding.width());
+        let scratch = scratch
+            .get_mut(..self.elements * word)
+            .ok_or(ERROR_INVALID_PARAMETER)?;
+        if data.is_empty() {
+            encoding.fill_nan(scratch)?;
+            return Ok(0);
+        }
+        let mut chunk = encoding.chunk(scratch)?;
+        let consumed = chunk.decode(data)?;
+        chunk.reconstruct(self.chunk_width(index), None);
+        Ok(consumed)
+    }
+}
+
 pub(crate) enum Boundary {
     /// Native reads have the exact LUT range for this chunk.
     Exact,
